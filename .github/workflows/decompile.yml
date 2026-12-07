@@ -1,68 +1,72 @@
-
-name: Decompile APK (JADX + Apktool)
+name: Build iLauncher APK
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - '**.zip'
-      - '**.apk'
-      - '.github/workflows/decompile.yml'
+      - 'iLauncher_v2.zip'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
 
 jobs:
-  decompile:
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract uploaded ZIP
+      - name: Extract Project ZIP
         run: |
-          mkdir -p input out
-          for f in ./*.zip; do
-            if [ -f "$f" ]; then
-              unzip -oq "$f" -d input
-            fi
-          done
+          mkdir -p extracted
+          unzip -q iLauncher_v2.zip -d extracted
 
-      - name: Find APK
+      - name: Locate Gradle Project
         run: |
-          APK=$(find . -type f -iname '*.apk' \
-            -not -path './.git/*' \
-            -not -path './out/*' | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "ERROR: No APK found!"
+          PROJECT=$(find extracted -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Gradle project not found!"
             exit 1
           fi
-          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-          echo "Found: $APK"
 
-      - name: Install JADX and Apktool
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build Debug APK
         run: |
-          curl -fL https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip -o jadx.zip
-          unzip -q jadx.zip -d jadx
-          curl -fL https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar -o apktool.jar
+          cd "$PROJECT_DIR"
+          gradle --no-daemon clean assembleDebug --stacktrace
 
-      - name: Decompile with JADX
-        run: |
-          chmod +x jadx/bin/jadx
-          ./jadx/bin/jadx -d out/jadx --show-bad-code "$APK_PATH"
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iLauncher-Debug-APK
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
 
-      - name: Decompile with Apktool
-        run: |
-          java -jar apktool.jar d -f "$APK_PATH" -o out/apktool
-
-      - name: Upload Decompiled Project
+      - name: Upload Build Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iLauncher-decompiled
-          path: out/
-          if-no-files-found: warn
+          name: iLauncher-Build-Reports
+          path: |
+            extracted/**/build/reports/**
+            extracted/**/build/outputs/logs/**
+          if-no-files-found: ignore

@@ -1,20 +1,68 @@
+
 name: Decompile APK (JADX + Apktool)
-on: [push, workflow_dispatch]
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**.zip'
+      - '**.apk'
+      - '.github/workflows/decompile.yml'
+
 jobs:
   decompile:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract uploaded ZIP
+        run: |
+          mkdir -p input out
+          for f in ./*.zip; do
+            if [ -f "$f" ]; then
+              unzip -oq "$f" -d input
+            fi
+          done
+
+      - name: Find APK
+        run: |
+          APK=$(find . -type f -iname '*.apk' \
+            -not -path './.git/*' \
+            -not -path './out/*' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "ERROR: No APK found!"
+            exit 1
+          fi
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "Found: $APK"
+
       - name: Install JADX and Apktool
         run: |
-          curl -sL https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip -o jadx.zip
+          curl -fL https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip -o jadx.zip
           unzip -q jadx.zip -d jadx
-          curl -sL https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar -o apktool.jar
-      - name: Decompile
+          curl -fL https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar -o apktool.jar
+
+      - name: Decompile with JADX
         run: |
-          ./jadx/bin/jadx -d out/jadx --show-bad-code original/iLauncher_v2_beta.apk || true
-          java -jar apktool.jar d -f original/iLauncher_v2_beta.apk -o out/apktool
-      - uses: actions/upload-artifact@v4
-        with: { name: decompiled, path: out }
+          chmod +x jadx/bin/jadx
+          ./jadx/bin/jadx -d out/jadx --show-bad-code "$APK_PATH"
+
+      - name: Decompile with Apktool
+        run: |
+          java -jar apktool.jar d -f "$APK_PATH" -o out/apktool
+
+      - name: Upload Decompiled Project
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iLauncher-decompiled
+          path: out/
+          if-no-files-found: warn
